@@ -1,0 +1,68 @@
+{
+  "seed": 0,
+  "device": "cuda",
+  "N_total": 237,
+  "split_sizes": {
+    "train": 166,
+    "val": 35,
+    "test": 36
+  },
+  "class_counts_train": {
+    "Healthy": 85,
+    "Schz": 19,
+    "ADHD": 28,
+    "BD": 34
+  },
+  "diffusion": {
+    "T": 200,
+    "beta_start": 0.0001,
+    "beta_end": 0.02
+  },
+  "optim": {
+    "lr": 0.0002,
+    "wd": 0.0001,
+    "batch_size": 32
+  },
+  "amp": true,
+  "use_ema": true,
+  "curriculum": {
+    "K": 4,
+    "subject_fracs": [
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ],
+    "t_windows": [
+      [
+        0.75,
+        1.0
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        0.0,
+        1.0
+      ],
+      [
+        0.0,
+        1.0
+      ]
+    ],
+    "diff_band_stage": [
+      0,
+      1,
+      2,
+      2
+    ],
+    "subject_score_components": {
+      "use_ae_score": false,
+      "use_clf_entropy": false,
+      "w_snr": 1.0,
+      "w_ae": 1.0,
+      "w_ent": 1.0
+    }
+  }
+}

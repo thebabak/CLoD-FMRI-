@@ -1,0 +1,24 @@
+{
+  "mode": "train_aug",
+  "seed": 0,
+  "device": "cuda",
+  "split_sizes": {
+    "train_real": 166,
+    "train_aug": 486,
+    "val": 35,
+    "test": 36
+  },
+  "aug_per_class": 80,
+  "base_ckpt": "out_base\\clod_fmri.pt",
+  "aug_finetune": true,
+  "T": 200,
+  "lr": 0.0002,
+  "batch_size": 32,
+  "amp": true,
+  "use_ema": true,
+  "base": 64,
+  "time_dim": 128,
+  "dropout": 0.05,
+  "beta_start": 0.0001,
+  "beta_end": 0.02
+}
