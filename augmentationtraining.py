@@ -17,8 +17,7 @@
 # python augmentationtraining.py --mode train --device cuda --amp --use_ema --save_ema --health health_121.npy --schz schz_27.npy --adhd adhd_40.npy --bd bd_49.npy --epochs 60 --batch_size 32 --outdir out_base --make_image_after_train
 #
 # Augmented:
-# python augmentationtraining.py --mode train_aug --device cuda --amp --use_ema --save_ema --health health_121.npy --schz schz_27.npy --adhd adhd_40.npy --bd bd_49.npy --base_ckpt out_base\clod_fmri.pt --aug_per_class 80 --aug_finetune --epochs 40 --batch_size 32 --outdir out_aug --make_image_after_train
-
+# p
 import os
 import math
 import json
