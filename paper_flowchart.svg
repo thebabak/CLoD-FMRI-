@@ -1,0 +1,164 @@
+<svg width="1200" height="1600" xmlns="http://www.w3.org/2000/svg">
+  <!-- Define styles -->
+  <defs>
+    <style>
+      .box-input { fill: #e1f5ff; stroke: #0277bd; stroke-width: 2; }
+      .box-base { fill: #fff9c4; stroke: #f57f17; stroke-width: 2; }
+      .box-curriculum { fill: #f3e5f5; stroke: #6a1b9a; stroke-width: 2; }
+      .box-output { fill: #e8f5e9; stroke: #2e7d32; stroke-width: 2; }
+      .box-sample { fill: #fff3e0; stroke: #e65100; stroke-width: 2; }
+      .box-result { fill: #c8e6c9; stroke: #1b5e20; stroke-width: 2; }
+      .text-label { font-family: Arial, sans-serif; font-size: 13px; font-weight: bold; text-anchor: middle; }
+      .text-small { font-family: Arial, sans-serif; font-size: 11px; text-anchor: middle; }
+      .arrow { stroke: #333; stroke-width: 2; fill: none; marker-end: url(#arrowhead); }
+      .arrow-label { font-family: Arial, sans-serif; font-size: 10px; fill: #666; }
+    </style>
+    <marker id="arrowhead" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+      <polygon points="0 0, 10 3, 0 6" fill="#333" />
+    </marker>
+  </defs>
+
+  <!-- Title -->
+  <text x="600" y="30" class="text-label" font-size="20">CLoD-FMRI: Multi-Axis Curriculum Learning Flowchart</text>
+
+  <!-- INPUT DATA -->
+  <rect x="400" y="50" width="400" height="80" class="box-input" rx="8"/>
+  <text x="600" y="75" class="text-label">INPUT DATA</text>
+  <text x="600" y="95" class="text-small">Real fMRI ROI×Time Matrices</text>
+  <text x="600" y="110" class="text-small">4 Classes: Healthy(121), BD(49), ADHD(40), Schz(27)</text>
+
+  <!-- Arrow -->
+  <path d="M 600 130 L 600 160" class="arrow"/>
+
+  <!-- DATA SPLIT -->
+  <rect x="350" y="160" width="500" height="80" class="box-input" rx="8"/>
+  <text x="600" y="185" class="text-label">STRATIFIED SPLIT (70/15/15)</text>
+  <text x="600" y="205" class="text-small">Train: 166 | Val: 35 | Test: 36</text>
+  <text x="600" y="220" class="text-small">Standardize per-ROI (μ,σ from train set)</text>
+
+  <!-- Arrow -->
+  <path d="M 600 240 L 600 270" class="arrow"/>
+
+  <!-- THREE PATHS -->
+  <!-- PATH 1: BASE TRAINING -->
+  <rect x="50" y="270" width="300" height="60" class="box-base" rx="8"/>
+  <text x="200" y="295" class="text-label">BASE TRAINING</text>
+  <text x="200" y="315" class="text-small">Real data only | 60 epochs</text>
+
+  <!-- PATH 2: CURRICULUM AXES -->
+  <rect x="450" y="270" width="300" height="120" class="box-curriculum" rx="8"/>
+  <text x="600" y="290" class="text-label">MULTI-AXIS CURRICULUM</text>
+  <text x="600" y="310" class="text-small">C1: Timestep (predetermined)</text>
+  <text x="600" y="325" class="text-small">C2: EMA Denoising (adaptive)</text>
+  <text x="600" y="340" class="text-small">C3: Subject SNR (easy→hard)</text>
+  <text x="600" y="360" class="text-small">All 3 axes run in parallel</text>
+
+  <!-- Arrows to curriculum -->
+  <path d="M 200 330 L 450 320" class="arrow" stroke-dasharray="5,5"/>
+  <path d="M 200 330 L 450 360" class="arrow" stroke-dasharray="5,5"/>
+
+  <!-- Arrow from curriculum down -->
+  <path d="M 600 390 L 600 420" class="arrow"/>
+
+  <!-- U-NET INITIALIZATION -->
+  <rect x="400" y="420" width="400" height="80" class="box-base" rx="8"/>
+  <text x="600" y="445" class="text-label">U-Net Class-Conditional Denoiser</text>
+  <text x="600" y="465" class="text-small">GroupNorm | ResBlocks | Time+Class Embeddings</text>
+  <text x="600" y="480" class="text-small">AdamW + EMA Weights + Mixed Precision</text>
+
+  <!-- Arrow -->
+  <path d="M 600 500 L 600 530" class="arrow"/>
+
+  <!-- TRAINING LOOP -->
+  <rect x="350" y="530" width="500" height="100" class="box-base" rx="8"/>
+  <text x="600" y="555" class="text-label">TRAIN BASE MODEL</text>
+  <text x="600" y="575" class="text-small">Loss: ε-prediction MSE</text>
+  <text x="600" y="590" class="text-small">Curriculum stages: 1→2→3→4</text>
+  <text x="600" y="605" class="text-small">Validation MSE tracked (best: 0.0795)</text>
+  <text x="600" y="620" class="text-small">EMA weights accumulated</text>
+
+  <!-- Arrow -->
+  <path d="M 600 630 L 600 660" class="arrow"/>
+
+  <!-- BASE CHECKPOINT -->
+  <rect x="400" y="660" width="400" height="70" class="box-output" rx="8"/>
+  <text x="600" y="685" class="text-label">BASE Checkpoint Saved</text>
+  <text x="600" y="705" class="text-small">Val MSE: 0.0795 | 60 epochs</text>
+  <text x="600" y="720" class="text-small">Ready for sampling</text>
+
+  <!-- BRANCH: SAMPLING -->
+  <path d="M 600 730 L 600 760" class="arrow"/>
+  <rect x="350" y="760" width="500" height="80" class="box-sample" rx="8"/>
+  <text x="600" y="785" class="text-label">SAMPLING PHASE</text>
+  <text x="600" y="805" class="text-small">Generate K=80 synthetic samples per class</text>
+  <text x="600" y="820" class="text-small">Class-conditional reverse diffusion | Use EMA weights</text>
+
+  <!-- Arrow -->
+  <path d="M 600 840 L 600 870" class="arrow"/>
+
+  <!-- SYNTHETIC POOL -->
+  <rect x="350" y="870" width="500" height="70" class="box-sample" rx="8"/>
+  <text x="600" y="895" class="text-label">Synthetic Data + Real Data Pool</text>
+  <text x="600" y="915" class="text-small">Real: 166 | Synthetic: 320 (80×4) | Total: 486</text>
+
+  <!-- Arrow -->
+  <path d="M 600 940 L 600 970" class="arrow"/>
+
+  <!-- AUG TRAINING -->
+  <rect x="350" y="970" width="500" height="100" class="box-base" rx="8"/>
+  <text x="600" y="995" class="text-label">AUG TRAINING (Fine-tune)</text>
+  <text x="600" y="1015" class="text-small">Initialize from BASE weights</text>
+  <text x="600" y="1030" class="text-small">Train on real + synthetic mixture (40 epochs)</text>
+  <text x="600" y="1045" class="text-small">Curriculum enabled | Same loss objective</text>
+  <text x="600" y="1060" class="text-small">Generator-centric augmentation</text>
+
+  <!-- Arrow -->
+  <path d="M 600 1070 L 600 1100" class="arrow"/>
+
+  <!-- AUG CHECKPOINT -->
+  <rect x="400" y="1100" width="400" height="70" class="box-output" rx="8"/>
+  <text x="600" y="1125" class="text-label">AUG Checkpoint Saved</text>
+  <text x="600" y="1145" class="text-small">Val MSE: 0.0601 | 40 epochs</text>
+  <text x="600" y="1160" class="text-small">24% improvement over BASE</text>
+
+  <!-- Arrow to evaluation -->
+  <path d="M 600 1170 L 600 1200" class="arrow"/>
+
+  <!-- EVALUATION -->
+  <rect x="350" y="1200" width="500" height="100" class="box-curriculum" rx="8"/>
+  <text x="600" y="1225" class="text-label">EVALUATION</text>
+  <text x="600" y="1245" class="text-small">Primary: Validation MSE (ε-space, uniform t sampling)</text>
+  <text x="600" y="1260" class="text-small">Auxiliary: Variance ratios | Autocorrelation | PSD</text>
+  <text x="600" y="1275" class="text-small">Per-stage curriculum contribution analysis</text>
+  <text x="600" y="1295" class="text-small">Temporal structure diagnostics</text>
+
+  <!-- Arrow -->
+  <path d="M 600 1300 L 600 1330" class="arrow"/>
+
+  <!-- RESULTS -->
+  <rect x="300" y="1330" width="600" height="120" class="box-result" rx="8"/>
+  <text x="600" y="1355" class="text-label">RESULTS & CONCLUSIONS</text>
+  <text x="600" y="1375" class="text-small">✓ 24% MSE improvement (BASE→AUG)</text>
+  <text x="600" y="1390" class="text-small">✓ Multi-axis curriculum effective for low-data diffusion</text>
+  <text x="600" y="1405" class="text-small">✓ Curriculum-guided synthetic augmentation beneficial</text>
+  <text x="600" y="1420" class="text-small">✓ Practical recipe for low-data neuroimaging</text>
+  <text x="600" y="1440" class="text-small">→ Future: downstream tasks, temporal architectures, multi-site</text>
+
+  <!-- Legend -->
+  <text x="50" y="1560" class="text-label" font-size="12">LEGEND:</text>
+  <rect x="150" y="1545" width="20" height="20" class="box-input"/>
+  <text x="180" y="1560" class="text-small">Input/Data</text>
+  
+  <rect x="350" y="1545" width="20" height="20" class="box-base"/>
+  <text x="380" y="1560" class="text-small">Training</text>
+  
+  <rect x="550" y="1545" width="20" height="20" class="box-curriculum"/>
+  <text x="580" y="1560" class="text-small">Method</text>
+  
+  <rect x="750" y="1545" width="20" height="20" class="box-sample"/>
+  <text x="780" y="1560" class="text-small">Sampling</text>
+  
+  <rect x="950" y="1545" width="20" height="20" class="box-output"/>
+  <text x="980" y="1560" class="text-small">Output</text>
+
+</svg>

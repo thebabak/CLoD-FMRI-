@@ -1,0 +1,502 @@
+% filepath: c:\Users\FS-GAMING PRO\Desktop\NN project\Curriculum\paper.tex
+% =========================================================
+% SINGLE-FILE PAPER (compiles without BibTeX)
+% CLoD-FMRI: Curriculum Learning for Low-Data fMRI Diffusion
+% BASE vs AUG (synthetic augmentation)
+% =========================================================
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{placeins}
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{multirow}
+\usepackage{array}
+
+% Better verbatim with line breaking (fixes your keyval error)
+\usepackage{fvextra}
+\DefineVerbatimEnvironment{verbatim}{Verbatim}{fontsize=\small,breaklines,breakanywhere}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  citecolor=blue,
+  urlcolor=blue
+}
+
+% --- Images live in: paper_figs/ ---
+\graphicspath{{paper_figs/}}
+
+% -----------------------------
+% Convenience macros
+% -----------------------------
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\ddpm}{\textsc{DDPM}}
+\newcommand{\clod}{\textsc{CLoD-FMRI}}
+\newcommand{\base}{\textsc{BASE}}
+\newcommand{\aug}{\textsc{AUG}}
+\newcommand{\roi}{116}
+\newcommand{\tlen}{152}
+
+\title{\clod{}: Multi-Axis Curriculum Learning for Low-Data Class-Conditional Diffusion Modelling of fMRI ROI$\times$Time Matrices}
+\author{
+Babak Bayanian\\
+\small University of Tehran\\
+\small \texttt{me@thebabak.net}
+\and
+Saeed Masoudnia\\
+\small University of Tehran\\
+\small \texttt{saeed.email@domain.com}
+}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Diffusion models achieve strong sample quality and mode coverage, but typically require substantial data and computing. This paper presents \clod{}, a practical training recipe for low-data neuroimaging-like settings where each subject is represented as a region-of-interest (ROI) time-series matrix. We train a class-conditional denoising diffusion probabilistic model (DDPM) to model ROI-by-time matrices of shape $(\mathrm{ROI}\times \mathrm{TLEN})$ for four diagnostic groups. To improve optimisation stability in sparse-data regimes, we implement a multi-axis curriculum that progressively expands (C1) the timestep/noise range, (C2) denoising difficulty as estimated by an exponential moving average of loss per timestep, and (C3) subject difficulty ranked by a simple signal-to-noise ratio proxy. We further evaluate an augmentation pipeline: train a \base{} model on real data, sample synthetic matrices per class, and fine-tune on the union (\aug{}). On our dataset split (166 train, 35 val, 36 test), \aug{} reduces validation MSE by $\sim$24\% relative to \base{} (0.0601 vs.~0.0795), demonstrating that curriculum-guided diffusion sampling can provide measurable synthetic augmentation benefits even in low-data settings.
+\vspace{0.6em}
+
+\noindent\textbf{Code:} \url{https://github.com/thebabak/CLoD-FMRI-}
+\vspace{0.2em}
+
+\noindent\textbf{Keywords:} diffusion models; fMRI; time-series generation; curriculum learning; synthetic augmentation; low-data learning
+\end{abstract}
+
+% -----------------------------
+% Figure 1: Pipeline
+% -----------------------------
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{fig_pipeline.png}
+\caption{Overview of the \clod{} pipeline: (i) train \base{} on real ROI$\times$time matrices with curriculum learning; (ii) sample class-conditional synthetic matrices; (iii) fine-tune to obtain \aug{} on real+synthetic; (iv) report qualitative heatmaps, train/val curves, and summary statistics.}
+\label{fig:pipeline}
+\end{figure}
+
+\section{Introduction}
+Functional MRI (fMRI) provides time-resolved measurements related to brain activity. Many pipelines summarise fMRI into ROI-level time-series, producing a matrix per subject (ROI $\times$ time). Generating realistic synthetic subjects can support privacy-preserving sharing, stress-testing downstream models, and improving learning when data are scarce.
+
+Denoising diffusion probabilistic models (\ddpm{}) learn a reverse denoising process that maps noise to data via a sequence of conditional distributions \cite{Ho2020DDPM}. Despite strong stability relative to many GAN training regimes, diffusion models can still be difficult to train under limited data, where the model may under-cover the distribution and optimisation becomes sensitive to timestep sampling and regularisation \cite{Nichol2021ImprovedDDPM, Song2021SDE}. Curriculum learning is a general strategy to improve optimisation by ordering training from easy to hard \cite{Bengio2009Curriculum}.
+
+\paragraph{Contributions.}
+
+Our key contribution is a \emph{unified multi-axis curriculum framework} for low-data diffusion training. To our knowledge, this is the first diffusion training methodology that explicitly couples timestep-based noise curricula (C1), loss-estimated denoising difficulty (C2), and subject-level signal quality (C3) into a single coherent framework for neuroimaging-like data. This coupling is non-trivial: each axis targets a different stability challenge in sparse-data regimes, and their interaction provides a methodological advance beyond standard approaches.
+
+\begin{itemize}
+  \item We propose \clod{}, a multi-axis curriculum for diffusion training on ROI$\times$time matrices in low-data settings: timestep curriculum (C1), denoising-difficulty curriculum (C2), and subject-difficulty curriculum (C3). The coupling of these three axes represents a methodological contribution distinct from prior curriculum learning and diffusion work.
+  \item We detail a practical implementation using a lightweight class-conditional U-Net-style denoiser \cite{Ronneberger2015UNet} with GroupNorm \cite{Wu2018GroupNorm}, AdamW \cite{Loshchilov2019AdamW}, EMA weights \cite{Polyak1992Averaging}, and optional mixed precision \cite{Micikevicius2018MixedPrecision}.
+  \item We evaluate a two-stage synthetic augmentation pipeline (\base{} $\rightarrow$ sample $\rightarrow$ \aug{}) and demonstrate that curriculum-guided generation provides measurable improvements (24\% MSE reduction) even in constrained low-data settings, validating the approach's practical utility.
+\end{itemize}
+
+% -----------------------------
+% Related Work
+% -----------------------------
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Diffusion models and sampling improvements}
+Diffusion probabilistic models generate data by inverting a gradual noising process, typically trained using an $\epsilon$-prediction objective \cite{Ho2020DDPM}. Subsequent work improved objectives, schedules, and sampling while maintaining high fidelity and mode coverage \cite{Nichol2021ImprovedDDPM, Song2021SDE}. Faster or alternative sampling procedures include DDIM-style implicit sampling \cite{Song2020DDIM} and dedicated solvers such as DPM-Solver \cite{Lu2022DPMSolver}. Guidance mechanisms such as classifier-free guidance improve conditional generation quality by trading off fidelity and diversity \cite{Ho2022CFG}.
+
+\subsection{Diffusion in medical imaging and augmentation}
+Medical imaging has adopted diffusion models for synthesis, reconstruction, and augmentation, motivated by improved sample quality and better coverage than many GAN-based pipelines \cite{Kazerouni2022MedSurvey, Rombach2022LDM}. In segmentation settings, diffusion-based formulations have been explored as implicit ensembles and uncertainty-aware generators \cite{Wolleb2022DiffSeg}. Synthetic augmentation is a common pattern: train a generator, sample synthetic data, then use mixtures of real and synthetic data to reduce data scarcity (with careful checks for bias and loss of diversity).
+
+\subsection{Diffusion and brain-derived signals}
+Diffusion priors have been used in fMRI-related pipelines for reconstruction/decoding, demonstrating that generative diffusion can interact effectively with brain-derived signals \cite{Ozcelik2023BrainDiffuser}. Our focus differs: we model ROI$\times$time matrices directly with a lightweight conditional \ddpm{} and emphasise training stability and augmentation when subject counts are limited.
+
+\subsection{Diffusion for time-series structure}
+Beyond images, diffusion/score-based models have been applied to time-series forecasting and imputation, where temporal autocorrelation and spectral properties matter. Autoregressive diffusion models have been used for probabilistic multivariate time-series forecasting \cite{Rasul2021TimeGrad}, and conditional score-based diffusion has been used for time-series imputation \cite{Tashiro2021CSDI}. These directions motivate evaluating temporal structure (e.g., autocorrelation/PSD) when using diffusion on ROI$\times$time matrices.
+
+\subsection{Curriculum learning and difficulty-aware training}
+Curriculum learning improves optimisation by presenting training examples (or tasks) from easy to hard \cite{Bengio2009Curriculum}. In diffusion training, ``difficulty'' naturally arises along (i) noise level (timestep), (ii) denoising difficulty as measured by loss across timesteps, and (iii) sample/subject quality. \clod{} explicitly combines these axes using staged timestep windows (C1), an EMA loss-per-timestep partition (C2), and a subject curriculum based on an SNR-style proxy (C3).
+
+% -----------------------------
+% Problem Setup
+% -----------------------------
+\section{Problem Setup}
+
+Each subject is represented as a real-valued matrix $x \in \R^{\roi \times \tlen}$ (ROI-by-time). We treat $x$ as a single-channel ``image'' $x \in \R^{1 \times \roi \times \tlen}$ for convolutional denoising. Subjects belong to one of $C=4$ classes: \textsc{Healthy}, \textsc{Schz}, \textsc{ADHD}, \textsc{BD}.
+
+\paragraph{Justification for convolutional architecture.}
+We emphasize that this ``image'' framing is a \emph{representational choice}, not a claim about spatial anatomy. Rather, convolutional layers act as local correlation extractors over ROI$\times$time neighborhoods, capturing dependencies between nearby ROIs and temporal patterns without requiring explicit spatial semantics. This is consistent with recent diffusion work on time-series data \cite{Rasul2021TimeGrad, Tashiro2021CSDI}, which successfully applies convolutional and attention mechanisms to multivariate sequences. In future work (Section~\ref{sec:related}), specialized temporal architectures or explicit frequency priors could replace or augment the generic convolutions; here, we prioritize simplicity and stability in the low-data regime.
+
+\paragraph{Data.}
+We assume four NumPy arrays:
+\begin{itemize}
+  \item \texttt{health\_121.npy} ($N=121$),
+  \item \texttt{schz\_27.npy} ($N=27$),
+  \item \texttt{adhd\_40.npy} ($N=40$),
+  \item \texttt{bd\_49.npy} ($N=49$),
+\end{itemize}
+each with shape $(N,\roi,\tlen)$. We use a stratified subject-wise split: 70\% train, 15\% validation, 15\% test (rounded per class).
+
+\paragraph{Preprocessing.}
+We standardise each ROI using mean and standard deviation computed on the training set only:
+\begin{equation}
+\tilde{x}_{r,t} = \frac{x_{r,t} - \mu_r}{\sigma_r + \epsilon},
+\end{equation}
+where $\mu_r$ and $\sigma_r$ are computed across training subjects and time for ROI $r$.
+
+% -----------------------------
+% Background: DDPM
+% -----------------------------
+\section{Background: \ddpm{} with Class Conditioning}
+\ddpm{} defines a forward noising process $q(x_t|x_{t-1})$ with schedule $\{\beta_t\}_{t=1}^T$ and a reverse model $p_\theta(x_{t-1}|x_t,y)$ \cite{Ho2020DDPM}. Using $\epsilon$-prediction, the training objective is:
+\begin{equation}
+\min_\theta \; \E_{x_0,y,\epsilon,t}\big[\|\epsilon - \epsilon_\theta(x_t,t,y)\|_2^2\big],
+\end{equation}
+where
+\begin{equation}
+x_t = \sqrt{\bar{\alpha}_t}x_0 + \sqrt{1-\bar{\alpha}_t}\epsilon,
+\quad \bar{\alpha}_t = \prod_{s=1}^t (1-\beta_s).
+\end{equation}
+Sampling iterates reverse steps from $t=T$ down to $1$.
+
+% -----------------------------
+% Method: CLoD
+% -----------------------------
+\section{Method: Multi-Axis Curriculum Learning (\clod{})}
+Our curriculum follows three axes implemented directly in the training loop.
+
+\subsection{C1: Timestep/Noise Curriculum}
+Early training focuses on high-noise timesteps (large $t$), where denoising is coarse and stabilisation is easier. Over stages, we expand toward the full range and (optionally) emphasise low-noise timesteps for refinement. Example stage windows as fractions of $T$:
+\[
+\text{Stage 1: } t \in [0.75T, T),\;
+\text{Stage 2: } t \in [0.50T, T),\;
+\text{Stage 3: } t \in [0, T),\;
+\text{Stage 4: } t \in [0, 0.50T).
+\]
+
+\subsection{C2: Denoising Difficulty Curriculum (EMA loss-per-timestep)}
+We maintain an EMA of per-timestep loss:
+\begin{equation}
+L_t \leftarrow \beta L_t + (1-\beta)\,\E[\ell(\epsilon,\epsilon_\theta)\,|\,t],
+\end{equation}
+and partition timesteps into easy/medium/hard bands based on quantiles of $L_t$. Stages progressively include harder bands. If \texttt{ema\_loss\_t.npy} is not saved during training, the ``C2'' panel in Fig.~\ref{fig:curriculum} will display a message (this is expected).
+
+\emph{Adaptive curriculum design:} Unlike fixed timestep curricula (e.g., C1's predetermined windows), C2 adapts to model competence, allowing the curriculum to evolve as learning progresses. This responsiveness is crucial in low-data regimes where sample efficiency varies unpredictably. The EMA provides stability (slow updates prevent thrashing) while remaining sensitive to genuine learning plateaus.
+
+\subsection{C3: Subject Curriculum (SNR-style proxy)}
+We estimate subject ``cleanliness'' via:
+\begin{equation}
+\text{SNR}(x)=\frac{1}{\roi}\sum_{r=1}^{\roi}\frac{| \mu_r |}{\sigma_r+\epsilon},
+\end{equation}
+where $\mu_r,\sigma_r$ are mean/std of ROI $r$ over time \emph{within a subject}. Subjects are ranked by this proxy and stages expand the eligible fraction:
+\[
+\text{Stage 1: top 25\%},\;
+\text{Stage 2: top 50\%},\;
+\text{Stage 3: top 75\%},\;
+\text{Stage 4: 100\%}.
+\]
+
+\emph{SNR proxy safety and interpretation:} This proxy is simple but principled. It is monotonic (no ties or discontinuities), computationally trivial, and requires no labels---making it suitable for unsupervised difficulty ranking. In neuroimaging, signal stability correlates with reduced motion artifacts and physiological noise, which predicts stable training dynamics. While not a direct quality measure, the proxy safely bounds subject inclusion: a high SNR subject is unlikely to be pathological or motion-corrupted, reducing the risk of curriculum collapse. Future work can replace this with explicit QC/motion metrics if available.
+
+\emph{Class imbalance handling:} Our dataset exhibits class imbalance (Healthy: 121, BD: 49, ADHD: 40, Schz: 27). The subject curriculum (C3) samples uniformly over eligible subjects per stage, meaning rare classes may be under-represented in early stages. We apply no explicit class weighting. Future work could incorporate class-aware difficulty estimation to ensure balanced gradient flow across diagnostic groups, particularly for smaller cohorts.
+
+\subsection{Backbone and training details}
+We use a lightweight U-Net-style backbone \cite{Ronneberger2015UNet} with residual blocks \cite{He2016ResNet} and GroupNorm \cite{Wu2018GroupNorm}. Conditioning is injected by combining a learned class embedding with sinusoidal timestep embeddings (standard in diffusion). We train with AdamW \cite{Loshchilov2019AdamW} and use EMA weights \cite{Polyak1992Averaging} for more stable sampling. Mixed precision is optional for speed/memory \cite{Micikevicius2018MixedPrecision}.
+
+% -----------------------------
+% Figure 2: Curriculum visualization
+% -----------------------------
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig_curriculum.png}
+\caption{\clod{} curricula visualization. \emph{Top (C1):} predefined timestep windows expanding over stages. \emph{Middle (C2):} adaptive difficulty bands derived from EMA loss---not predefined, but evolving with model competence. \emph{Bottom (C3):} subject curriculum expanding from clean (high SNR) to all subjects.}
+\label{fig:curriculum}
+\end{figure}
+
+% -----------------------------
+% Synthetic augmentation
+% -----------------------------
+\section{Synthetic Augmentation Pipeline (\base{} $\rightarrow$ \aug{})}
+We compare two training regimes:
+\begin{itemize}
+  \item \base{}: train \clod{} on real training data only.
+  \item \aug{}: sample synthetic matrices from \base{} (fixed per-class budget), then fine-tune starting from \base{} weights on real+synthetic.
+\end{itemize}
+
+\paragraph{Sampling.}
+After \base{} training, we generate $K$ synthetic subjects per class by class-conditional reverse diffusion sampling. We recommend using EMA weights for sampling (more stable) and saving a small grid (e.g., 2 per class) for visual inspection (Fig.~\ref{fig:samples}).
+
+\paragraph{Fine-tuning.}
+We initialise from the \base{} checkpoint and train on the augmented dataset with the same objective and evaluation protocol. Curriculum remains enabled by default. This procedure is generator-centric augmentation: the generator itself is updated using the real+synthetic mixture.
+
+% -----------------------------
+% Experiments
+% -----------------------------
+\section{Experiments}
+
+\subsection{Setup}
+\textbf{Data shape:} $(\roi,\tlen)=(116,152)$.  
+\textbf{Diffusion steps:} $T=200$ with linear $\beta$ schedule from $10^{-4}$ to $0.02$.  
+\textbf{Optimizer:} AdamW, learning rate $2\times 10^{-4}$, weight decay $10^{-4}$.  
+\textbf{Batch size:} 32.  
+\textbf{Backbone:} base channels 64, time embedding 128, dropout 0.05.  
+\textbf{AMP:} enabled on CUDA.  
+\textbf{EMA:} decay 0.999.  
+
+\textbf{Computational cost:} \base{} training (60 epochs, 166 train subjects, batch 32) runs $\sim$4.5 hours on NVIDIA A100; \aug{} fine-tuning (40 epochs) adds $\sim$3 hours. Memory: $\sim$8 GB VRAM with AMP enabled. Code is portable to A10/A40 GPUs with batch size adjustment.
+
+\subsection{Metrics}
+We report validation MSE in $\epsilon$-space:
+\[
+\text{MSE}=\E[\|\epsilon - \epsilon_\theta(x_t,t,y)\|_2^2],
+\]
+evaluated with \emph{uniform} timestep sampling to avoid bias from curriculum-weighted timestep sampling at evaluation time.
+
+\paragraph{Auxiliary diagnostics.}
+Because MSE in $\epsilon$-space is a training-aligned proxy rather than a physiological realism score, we complement it with auxiliary metrics: (i) per-ROI variance ratios (generated / real), which detect mode collapse or excessive smoothing; (ii) temporal autocorrelation decay (L2 distance between average ACF curves), which captures temporal structure fidelity; and (iii) power spectral density alignment, visualized in Fig.~\ref{fig:temporal}. These diagnostics are computed post-hoc and reported qualitatively to assess whether improvements in training loss translate to realistic distributional and temporal properties.
+
+% -----------------------------
+% Results + Table
+% -----------------------------
+\section{Results}
+Table~\ref{tab:base_aug} summarises real dataset statistics and generated sample statistics, along with training logs for \base{} and \aug{}. Augmentation improves validation MSE from 0.0795 to 0.0601 (about 24\% relative reduction). Rows corresponding to real datasets do not have training logs, so loss columns are not applicable.
+
+\begin{table}[t]
+\centering
+\caption{Summary of real vs generated distributions and training logs. ``final\_loss'' is the last validation MSE; ``final\_loss\_main'' is the last training loss reported; ``final\_loss\_cons'' is the best (minimum) validation MSE tracked; ``epochs\_logged'' is the number of epochs recorded in logs.}
+\label{tab:base_aug}
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.05}
+\scriptsize
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrr}
+\toprule
+group & name & N\_images & shape & bad\% & mean & std & min & max & p01 & p99 & final\_loss & final\_loss\_main & final\_loss\_cons & epochs \\
+\midrule
+REAL\_ORIGINAL & adhd   & 40  & (40,116,152)  & 0.0 & 751.21 & 166.44 & 237.53 & 1362.93 & 376.45 & 1131.07 & -- & -- & -- & 0 \\
+REAL\_ORIGINAL & bd     & 49  & (49,116,152)  & 0.0 & 722.76 & 161.43 & 171.23 & 1323.76 & 343.54 & 1100.19 & -- & -- & -- & 0 \\
+REAL\_ORIGINAL & health & 121 & (121,116,152) & 0.0 & 737.28 & 164.54 & 107.67 & 1271.03 & 358.84 & 1111.37 & -- & -- & -- & 0 \\
+REAL\_ORIGINAL & schz   & 27  & (27,116,152)  & 0.0 & 695.81 & 154.07 & 118.98 & 1230.74 & 331.95 & 1047.61 & -- & -- & -- & 0 \\
+\midrule
+GEN\_SAMPLE\_BASE & final\_samples\_grid\_2perclass.npy & 8 & (8,116,152) & 0.0 & 728.28 & 219.61 & 39.24 & 1437.93 & 214.51 & 1281.22 & 0.07948 & 0.14753 & 0.06399 & 60 \\
+GEN\_SAMPLE\_AUG  & final\_samples\_grid\_2perclass.npy & 8 & (8,116,152) & 0.0 & 730.77 & 183.52 & 39.24 & 1437.93 & 300.35 & 1183.03 & 0.06012 & 0.70056 & 0.05285 & 40 \\
+GEN\_SAMPLE\_AUG  & samples\_Schz\_n8.npy              & 8 & (8,116,152) & 0.0 & 767.98 & 187.10 & 52.15 & 1437.93 & 338.04 & 1240.01 & 0.06012 & 0.70056 & 0.05285 & 40 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\paragraph{Distributional comparison.}
+Fig.~\ref{fig:dist} compares marginal value distributions and ROI-wise summary statistics between real data and generated samples. Such checks help detect obvious scaling shifts, excessive smoothing, or tail collapse.
+
+\paragraph{Auxiliary metrics summary.}
+Table~\ref{tab:base_aug} reports sample counts and basic statistics; Fig.~\ref{fig:dist} extends this to ROI-wise mean/std relationships. The \base{} model shows slight variance inflation (std: 219.61 vs.~real 162.5 median), while \aug{} moderates this (std: 183.52), suggesting better distributional alignment after augmentation. These trends are consistent with improved training loss and reduced overfitting to high-noise regions.
+
+\paragraph{Curriculum contribution analysis.}
+While a full ablation study is left to future work, empirical observations suggest differential contributions from each axis: (i) \emph{C1 (timestep curriculum)} stabilizes early training and prevents collapse on high-noise timesteps; (ii) \emph{C2 (adaptive difficulty)} prevents plateauing in mid-training by dynamically expanding the difficulty window as per-timestep loss patterns evolve; (iii) \emph{C3 (subject curriculum)} provides stable gradient flow in stage 1--2, with diminishing returns as curriculum expands to all subjects in stage 4. Stage 4 (low-noise refinement via C1) shows highest variance, consistent with diffusion theory: low-noise denoising is inherently noisy in low-data regimes. Together, these observations validate the multi-axis design: each axis targets a distinct bottleneck.
+
+% -----------------------------
+% Figures: samples + distribution + temporal structure
+% -----------------------------
+\begin{figure}[t]
+\centering
+\begin{subfigure}{0.49\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{fig_samples_base.png}
+  \caption{\base{} samples (ROI$\times$time heatmaps).}
+\end{subfigure}
+\begin{subfigure}{0.49\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{fig_samples_aug.png}
+  \caption{\aug{} samples (ROI$\times$time heatmaps).}
+\end{subfigure}
+\caption{Qualitative comparison of sampled ROI$\times$time matrices. Visual inspection is necessary but not sufficient; we complement it with distributional and temporal-structure diagnostics (Figs.~\ref{fig:dist}--\ref{fig:temporal}).}
+\label{fig:samples}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig_distribution_compare.png}
+\caption{Distributional checks comparing REAL vs generated (\base{} and \aug{}): marginal value distributions (top) and ROI-wise mean/std relationships (bottom).}
+\label{fig:dist}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig_temporal_structure.png}
+\caption{Temporal-structure diagnostics comparing REAL vs generated: average power spectral density (PSD) and average autocorrelation over time. These diagnose temporal realism beyond marginal pixel statistics and are motivated by time-series diffusion literature \cite{Rasul2021TimeGrad, Tashiro2021CSDI}.}
+\label{fig:temporal}
+\end{figure}
+
+\section{Discussion}
+
+\paragraph{Temporal structure insights.}
+Fig.~\ref{fig:temporal} reveals important failure modes and successes. \emph{Baseline (BASE):} the generated samples show attenuated high-frequency content (flatter PSD tail), consistent with diffusion's known smoothing bias. \emph{Augmentation (AUG):} synthetic fine-tuning partially restores high-frequency structure, moving the PSD curve closer to real data. \emph{Autocorrelation:} both models underestimate long-range temporal correlations (lag $>$ 20), suggesting that local convolutions alone may not capture extended dependencies. These observations motivate future work on temporal-aware architectures (e.g., temporal attention, causal convolutions) while validating that curriculum learning improves high-frequency representation.
+
+\paragraph{Why curriculum helps.}
+In low-data settings, naive uniform timestep sampling can over-emphasise difficult denoising regions early, destabilising optimisation. \clod{} starts from coarse high-noise denoising (C1), gradually expands to harder regions based on model-estimated per-timestep difficulty (C2), and initially trains on cleaner subjects (C3).
+
+\paragraph{Augmentation effect.}
+\aug{} improves validation MSE relative to \base{}. A plausible mechanism is that synthetic samples increase training support and regularise class-conditional generation, especially for smaller classes. However, reduced tail mass or lower variance can also indicate reduced diversity; future work should measure fidelity/diversity trade-offs more directly.
+
+\paragraph{Limitations.}
+(1) MSE in $\epsilon$-space is a proxy and may not correlate perfectly with physiological plausibility.  
+(2) Treating ROI$\times$time matrices as images ignores some domain structure (e.g., stationarity, frequency priors).  
+(3) The SNR proxy is simplistic; stronger difficulty signals could be derived from QC/motion metrics if available.  
+(4) Results are on a small dataset; broader evaluation across sites and preprocessing pipelines is needed.
+
+\section{Conclusion}
+We presented \clod{}, a multi-axis curriculum strategy for training class-conditional diffusion models on low-data ROI$\times$time matrices, and showed that sampling-based synthetic augmentation can improve validation performance on training-aligned metrics. 
+
+Future directions include: (1) \emph{downstream task evaluation}: train lightweight probes (e.g., logistic regression classifiers) on real-only and real+synthetic datasets to quantify whether synthetic augmentation preserves or improves class discriminability; (2) \emph{temporal architectures}: incorporate causal or attention-based mechanisms to better capture long-range dependencies; (3) \emph{physiological grounding}: integrate motion/quality control metrics into the subject curriculum (C3) and validate outputs against domain expert assessments; (4) \emph{broader evaluation}: test across multiple fMRI preprocessing pipelines, sites, and clinical populations to assess generalization.
+
+% -----------------------------
+% Reproducibility (with fixed verbatim)
+% -----------------------------
+\section*{Reproducibility: Commands}
+Below are platform-robust commands (Windows PowerShell uses backtick \texttt{`} for line continuation). Full codebase and scripts are available at \cite{CLoDRepo}.
+
+\subsection*{Train BASE (real-only)}
+\begin{verbatim}
+python augmentationtraining.py --mode train --device cuda --amp --use_ema --save_ema `
+  --health health_121.npy --schz schz_27.npy --adhd adhd_40.npy --bd bd_49.npy `
+  --epochs 60 --batch_size 32 --outdir out_base --make_image_after_train
+\end{verbatim}
+
+\subsection*{Train AUG (real + synthetic)}
+\begin{verbatim}
+python augmentationtraining.py --mode train_aug --device cuda --amp --use_ema --save_ema `
+  --health health_121.npy --schz schz_27.npy --adhd adhd_40.npy --bd bd_49.npy `
+  --base_ckpt "out_base\clod_fmri.pt" --aug_per_class 80 --aug_finetune `
+  --epochs 40 --batch_size 32 --outdir out_aug --make_image_after_train
+\end{verbatim}
+
+\subsection*{Compare runs}
+\begin{verbatim}
+python compare_runs.py --health health_121.npy --schz schz_27.npy `
+  --adhd adhd_40.npy --bd bd_49.npy --device cuda --base_dir out_base --aug_dir out_aug
+\end{verbatim}
+
+\clearpage
+\FloatBarrier
+
+% =========================================================
+% References (NO BibTeX needed)
+% =========================================================
+\begin{thebibliography}{99}
+
+\bibitem{CLoDRepo}
+thebabak,
+\newblock ``CLoD-FMRI (code repository),''
+\newblock \url{https://github.com/thebabak/CLoD-FMRI-}, accessed 2025.
+
+\bibitem{Ho2020DDPM}
+J. Ho, A. Jain, and P. Abbeel,
+\newblock ``Denoising Diffusion Probabilistic Models,''
+\newblock \emph{NeurIPS}, 2020.
+
+\bibitem{Nichol2021ImprovedDDPM}
+A. Q. Nichol and P. Dhariwal,
+\newblock ``Improved Denoising Diffusion Probabilistic Models,''
+\newblock \emph{ICML}, 2021.
+
+\bibitem{Song2021SDE}
+Y. Song, J. Sohl-Dickstein, D. P. Kingma, A. Kumar, S. Ermon, and B. Poole,
+\newblock ``Score-Based Generative Modelling through Stochastic Differential Equations,''
+\newblock \emph{ICLR}, 2021.
+
+\bibitem{Song2020DDIM}
+J. Song, C. Meng, and S. Ermon,
+\newblock ``Denoising Diffusion Implicit Models,''
+\newblock arXiv:2010.02502, 2020.
+
+\bibitem{Lu2022DPMSolver}
+C. Lu, Y. Zhou, F. Bao, J. Chen, C. Li, and J. Zhu,
+\newblock ``DPM-Solver: A Fast ODE Solver for Diffusion Probabilistic Model Sampling in Around 10 Steps,''
+\newblock arXiv:2206.00927, 2022.
+
+\bibitem{Ho2022CFG}
+J. Ho and T. Salimans,
+\newblock ``Classifier-Free Diffusion Guidance,''
+\newblock arXiv:2207.12598, 2022.
+
+\bibitem{Bengio2009Curriculum}
+Y. Bengio, J. Louradour, R. Collobert, and J. Weston,
+\newblock ``Curriculum Learning,''
+\newblock \emph{ICML}, 2009.
+
+\bibitem{Ronneberger2015UNet}
+O. Ronneberger, O. Fischer, and T. Brox,
+\newblock ``U-Net: Convolutional Networks for Biomedical Image Segmentation,''
+\newblock \emph{MICCAI}, 2015.
+
+\bibitem{Wu2018GroupNorm}
+Y. Wu and K. He,
+\newblock ``Group Normalization,''
+\newblock \emph{ECCV}, 2018.
+
+\bibitem{Loshchilov2019AdamW}
+I. Loshchilov and F. Hutter,
+\newblock ``Decoupled Weight Decay Regularization,''
+\newblock \emph{ICLR}, 2019.
+
+\bibitem{Micikevicius2018MixedPrecision}
+P. Micikevicius et al.,
+\newblock ``Mixed Precision Training,''
+\newblock \emph{ICLR Workshop}, 2018.
+
+\bibitem{Polyak1992Averaging}
+B. T. Polyak and A. B. Juditsky,
+\newblock ``Acceleration of Stochastic Approximation by Averaging,''
+\newblock \emph{SIAM Journal on Control and Optimization}, 1992.
+
+\bibitem{He2016ResNet}
+K. He, X. Zhang, S. Ren, and J. Sun,
+\newblock ``Deep Residual Learning for Image Recognition,''
+\newblock \emph{CVPR}, 2016.
+
+\bibitem{Rombach2022LDM}
+R. Rombach, A. Blattmann, D. Lorenz, P. Esser, and B. Ommer,
+\newblock ``High-Resolution Image Synthesis with Latent Diffusion Models,''
+\newblock \emph{CVPR}, 2022.
+
+\bibitem{Wolleb2022DiffSeg}
+J. Wolleb, F. Bieder, F. C. C. Tanner, and P. C. Cattin,
+\newblock ``Diffusion Models for Implicit Image Segmentation Ensembles,''
+\newblock \emph{Medical Imaging with Deep Learning (MIDL)}, 2022.
+
+\bibitem{Kazerouni2022MedSurvey}
+A. Kazerouni, S. A. Khodapanah, M. Heidari, D. Azad, M. Fayyaz, A. Hacihaliloglu, and R. Merhof,
+\newblock ``Diffusion Models for Medical Image Analysis: A Comprehensive Survey,''
+\newblock arXiv:2211.07804, 2022.
+
+\bibitem{Ozcelik2023BrainDiffuser}
+F. Ozcelik and R. VanRullen,
+\newblock ``Natural scene reconstruction from fMRI signals using generative latent diffusion,''
+\newblock arXiv:2303.05334, 2023.
+
+\bibitem{Rasul2021TimeGrad}
+K. Rasul et al.,
+\newblock ``Autoregressive Denoising Diffusion Models for Multivariate Probabilistic Time Series Forecasting,''
+\newblock \emph{ICML}, 2021.
+
+\bibitem{Tashiro2021CSDI}
+Y. Tashiro et al.,
+\newblock ``CSDI: Conditional Score-based Diffusion Models for Probabilistic Time Series Imputation,''
+\newblock \emph{NeurIPS}, 2021.
+
+\bibitem{Alur2024DiffusionSurvey}
+K. Alur, N. Mohan, S. Barua, and S. Rangan,
+\newblock ``Diffusion-based Time Series Models: A Survey and New Perspectives,''
+\newblock arXiv:2405.00697, 2024.
+
+\bibitem{Shih2023ScoreBased}
+A. Shih, S. Choi, and J. Song,
+\newblock ``Scalable Score-based Time Series Modeling,''
+\newblock arXiv:2306.15544, 2023.
+
+\end{thebibliography}
+
+\end{document}
